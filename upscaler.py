@@ -18,7 +18,8 @@ def find_ai():
     """PATH 또는 ./realesrgan 폴더에서 Real-ESRGAN 실행 파일을 찾습니다."""
     name = "realesrgan-ncnn-vulkan"
     exe = name + (".exe" if sys.platform == "win32" else "")
-    local = Path(__file__).resolve().parent / "realesrgan" / exe
+    app = sys.executable if getattr(sys, "frozen", False) else __file__
+    local = Path(app).resolve().parent / "realesrgan" / exe
     return str(local) if local.exists() else shutil.which(name)
 
 
@@ -30,7 +31,8 @@ def ai_upscale(img, exe):
         models = Path(exe).parent / "models"
         if models.is_dir():
             cmd += ["-m", str(models)]
-        subprocess.run(cmd, check=True, capture_output=True)
+        subprocess.run(cmd, check=True, capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with Image.open(dst) as out:
             return out.convert("RGB")
 
