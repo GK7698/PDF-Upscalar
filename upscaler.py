@@ -69,15 +69,17 @@ def resize(img, size, exe):
     return out
 
 
-def image_dpi(page, xref, width, height):
-    """페이지에 배치된 크기를 기준으로 한 실제 DPI (가장 크게 쓰인 곳 기준)."""
-    values = []
-    for _, m in page.get_image_rects(xref, transform=True):
-        w_pt = (m.a ** 2 + m.b ** 2) ** 0.5
-        h_pt = (m.c ** 2 + m.d ** 2) ** 0.5
-        if w_pt and h_pt:
-            values.append(min(width * 72 / w_pt, height * 72 / h_pt))
-    return min(values) if values else None
+def page_dpis(page):
+    """페이지의 이미지별 실제 DPI. 페이지당 한 번만 분석합니다."""
+    result = {}
+    for info in page.get_image_info(xrefs=True):
+        a, b, c, d = info["transform"][:4]
+        w_pt, h_pt = (a * a + b * b) ** 0.5, (c * c + d * d) ** 0.5
+        xref = info["xref"]
+        if xref and w_pt and h_pt:
+            value = min(info["width"] * 72 / w_pt, info["height"] * 72 / h_pt)
+            result[xref] = min(value, result.get(xref, value))
+    return result
 
 
 def upscale_pdf(src, dst, dpi=300, max_scale=4.0, use_ai=False, log=print):
@@ -94,9 +96,11 @@ def upscale_pdf(src, dst, dpi=300, max_scale=4.0, use_ai=False, log=print):
     # 같은 이미지를 여러 페이지가 쓰면 가장 큰 배율로 한 번만 처리
     jobs = {}
     for page in doc:
+        log(f"분석 중: {page.number + 1}/{doc.page_count}쪽")
+        dpis = page_dpis(page)
         for info in page.get_images(full=True):
             xref, smask, w, h = info[:4]
-            current = image_dpi(page, xref, w, h)
+            current = dpis.get(xref)
             if current is None:
                 continue
             scale = min(dpi / current, max_scale, (MAX_PIXELS / (w * h)) ** 0.5)
@@ -106,6 +110,7 @@ def upscale_pdf(src, dst, dpi=300, max_scale=4.0, use_ai=False, log=print):
     done = failed = 0
     for i, (xref, (scale, pno, smask, w, h)) in enumerate(jobs.items(), 1):
         try:
+            log(f"[{i}/{len(jobs)}] 처리 중: {w}x{h}")
             img = load_image(doc, xref, smask)
             if img is None:
                 continue
@@ -122,6 +127,7 @@ def upscale_pdf(src, dst, dpi=300, max_scale=4.0, use_ai=False, log=print):
             failed += 1
             log(f"[{i}/{len(jobs)}] 건너뜀: {e}")
 
+    log("저장 중... (용량이 크면 오래 걸립니다)")
     doc.save(dst, garbage=3, deflate=True)
     doc.close()
     log(f"완료: {done}개 향상, {failed}개 실패 -> {dst}")
@@ -153,6 +159,7 @@ def gui():
             return
         options = (dpi.get(), ai.get())
         button.config(state="disabled")
+        status.set("PDF를 여는 중...")
 
         def work():
             try:
